@@ -85,7 +85,7 @@ export function AdditionalIndicators({ start, end, depcode }: ReportFilters) {
   };
   return <section className="bg-white border border-gray-200 rounded-2xl shadow-sm p-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h3 className="text-sm font-bold text-gray-800">ตัวชี้วัด RDU เพิ่มเติม (14 ตัวชี้วัดตามไฟล์คุณหมอ)</h3>
+      <div><h3 className="text-sm font-bold text-gray-800">ตัวชี้วัด RDU เพิ่มเติม</h3>
         <p className="text-xs text-gray-400 mt-1">ED · ASU · NCD · ประชากรพิเศษ · {start} ถึง {end}</p></div>
       <button className={button} onClick={() => setOpen(v => !v)} aria-expanded={open}>{open ? "ซ่อนตัวชี้วัด" : "ดูตัวชี้วัดเพิ่มเติม"}</button>
     </div>
