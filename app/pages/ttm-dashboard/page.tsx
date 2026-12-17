@@ -20,6 +20,7 @@ import { formatThaiDate } from "@/lib/dateUtils";
 import { THAI_MONTHS_SHORT, toThaiDateLong } from "@/lib/thaiDate";
 import AiSummaryCard from "@/app/components/ai/AiSummaryCard";
 import { visibleInterval } from "@/lib/visibleInterval";
+import { herbalExportSheets } from "@/lib/herbal-export";
 
 // ─── Types (ตรงกับ lib/ttm.service.ts) ────────────────────────────────────────
 interface Shift { visit_count: number; revenue: number; }
@@ -429,6 +430,17 @@ export default function TtmDashboardPage() {
         a.download = `herbal_usage_${preset === "custom" ? `${customStart}_${customEnd}` : preset}.csv`;
         a.click();
         URL.revokeObjectURL(a.href);
+    };
+
+    const exportHerbalExcel = async () => {
+        if (!hbFiltered.length) return;
+        const XLSX = await import("xlsx");
+        const workbook = XLSX.utils.book_new();
+        for (const sheet of herbalExportSheets(hbFiltered)) {
+            XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(sheet.rows), sheet.name);
+        }
+        const dates = hbFiltered.map(r => r.vstdate).sort();
+        XLSX.writeFile(workbook, `herbal_usage_${dates[0]}_${dates[dates.length - 1]}.xlsx`);
     };
 
     const totalRev = useMemo(
@@ -936,6 +948,11 @@ export default function TtmDashboardPage() {
                             className="flex items-center gap-1.5 text-sm font-semibold px-4 py-2 rounded-lg border transition-colors disabled:opacity-40"
                             style={{ color: MINT[800], borderColor: MINT[200], backgroundColor: MINT[50] }}>
                             <Download size={15} /> ดาวน์โหลด CSV
+                        </button>
+                        <button onClick={() => void exportHerbalExcel()} disabled={!hbFiltered.length}
+                            className="flex items-center gap-1.5 text-sm font-semibold px-4 py-2 rounded-lg border transition-colors disabled:opacity-40"
+                            style={{ color: MINT[800], borderColor: MINT[200], backgroundColor: MINT[50] }}>
+                            <Download size={15} /> ดาวน์โหลด Excel
                         </button>
                         <span className="text-xs text-gray-400">แสดง {fmt(hbFiltered.length)} รายการ</span>
                     </div>

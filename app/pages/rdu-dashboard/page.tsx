@@ -16,6 +16,7 @@ import { DoctorProfile } from "./_components/DoctorProfile";
 import { useRduCharts } from "./_hooks/useRduCharts";
 import { resetDeptColors, getDeptColor } from "./_utils/deptColor";
 import AiSummaryCard from "@/app/components/ai/AiSummaryCard";
+import { AdditionalIndicators } from "./_components/AdditionalIndicators";
 
 const DISEASE_ICONS = { uri: Wind, dia: Droplets, wound: Scissors, peri: Baby } as const;
 
@@ -27,7 +28,7 @@ const PRESETS: { key: Preset; label: string }[] = [
 ];
 
 // ปีงบประมาณ (พ.ศ.) ที่เลือกได้
-const FISCAL_YEARS = ["2569", "2568", "2567", "2566", "2565"];
+const FISCAL_YEARS = Array.from({ length: 5 }, (_, i) => String(Number(getCurrentFiscalYearBE()) - i));
 
 // ปีงบประมาณปัจจุบัน (พ.ศ.) — งบเริ่ม 1 ต.ค.
 function getCurrentFiscalYearBE(): string {
@@ -390,6 +391,8 @@ export default function RduDashboardPage() {
                     </div>
                 </div>
             </div>
+
+            {data && <AdditionalIndicators key={`${data.start}_${data.end}_${depcode}`} start={data.start} end={data.end} depcode={depcode} />}
 
             <div className="text-center text-xs text-gray-400 py-2">
                 ข้อมูลจากระบบ HosXP · โรงพยาบาลพลับพลาชัย จ.บุรีรัมย์ · อ้างอิง: คู่มือ RDU Hospital, สปสช., WHO AWaRe
