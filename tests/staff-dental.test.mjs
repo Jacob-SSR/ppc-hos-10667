@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { parseHrRosterFile, readStaffDentalRoster, StaffDentalRosterError } from "../lib/staff-dental-roster.ts";
-import { STAFF_DENTAL_DEPARTMENTS_SQL, hrRosterStaff, parseStaffDentalFilters, staffPatientQuery, staffDentalVisitQuery, matchStaffPatients, resolveStaffPatients, summarizeStaffDental, staffDentalExport } from "../lib/staff-dental.ts";
+import { STAFF_DENTAL_DEPARTMENTS_SQL, staffDentalCurrentPeriod, hrRosterStaff, parseStaffDentalFilters, staffPatientQuery, staffDentalVisitQuery, matchStaffPatients, resolveStaffPatients, summarizeStaffDental, staffDentalExport } from "../lib/staff-dental.ts";
 import { canAccessPath } from "../lib/permissions.ts";
 
 const member = (id, first, more = {}) => ({ id, first, last: "ใจดี", prefix: "นาย", group: "พยาบาลวิชาชีพ", unit:"งานผู้ป่วยนอก",staffDepartment:"กลุ่มงานการพยาบาล",hn: "", cid: "", ...more });
@@ -77,7 +77,7 @@ function fixture() {
   const db=new DatabaseSync(":memory:");
   db.exec(`CREATE TABLE patient(hn TEXT PRIMARY KEY, cid TEXT, fname TEXT, lname TEXT);
     CREATE TABLE vn_stat(vn TEXT PRIMARY KEY, hn TEXT, vstdate TEXT);
-    CREATE TABLE opitemrece(vn TEXT, doctor TEXT);
+    CREATE TABLE opitemrece(vn TEXT, doctor TEXT, sum_price NUMERIC);
     CREATE TABLE doctor(code TEXT PRIMARY KEY, position_id TEXT);
     CREATE TABLE ovst(vn TEXT PRIMARY KEY, cur_dep TEXT, main_dep TEXT);
     CREATE TABLE kskdepartment(depcode TEXT PRIMARY KEY, department TEXT);
@@ -86,7 +86,7 @@ function fixture() {
     INSERT INTO patient VALUES ('0001','1111111111111','สมชาย  ','ใจดี'),('0002','2222222222222','สมศรี','ใจดี'),('0003','3333333333333','ซ้ำ','ใจดี'),('0004','4444444444444','ซ้ำ','ใจดี');
     INSERT INTO doctor VALUES ('d','2'),('t','6'),('other','1');
     INSERT INTO vn_stat VALUES ('v1','0001','2026-01-01'),('v2','0001','2026-11-18'),('medical','0001','2026-04-01'),('old','0001','2025-12-31'),('future','0001','2026-11-19'),('nondental','0002','2026-04-01');
-    INSERT INTO opitemrece VALUES ('v1','d'),('v1','d'),('v1','t'),('v2','t'),('medical','other'),('old','d'),('future','d'),('nondental','other');`);
+    INSERT INTO opitemrece VALUES ('v1','d',100.25),('v1','d',100.25),('v1','t',50),('v1','other',9999),('v2','t',200),('v2','t',-10.5),('v2','t',NULL),('medical','other',900),('old','d',700),('future','d',800),('nondental','other',600);`);
   return db;
 }
 // SQLite executes the generated SELECT after replacing MySQL charset and date functions only.
@@ -110,7 +110,7 @@ test("counts distinct dental VN, includes both date boundaries and ignores medic
   try {
     const q=staffDentalVisitQuery(["0001","0002"],input.start,input.end);
     const rows=db.prepare(sqlite(q.sql)).all(...q.params);
-    assert.deepEqual(rows.map(r=>({...r})),[{hn:"0001",visits:2,first_visit:"2026-01-01",last_visit:"2026-11-18",service_departments:'ทันตกรรม,กลับบ้าน'}]);
+    assert.deepEqual(rows.map(r=>({...r})),[{hn:"0001",visits:2,first_visit:"2026-01-01",last_visit:"2026-11-18",service_departments:'ทันตกรรม,กลับบ้าน',dental_amount:440}]);
     assert.throws(()=>staffDentalVisitQuery([],input.start,input.end));
     assert.ok(!q.sql.includes("main_dep"));
   } finally {db.close();}
@@ -123,10 +123,11 @@ test("department catalogue uses all kskdepartment codes and visit filter follows
     assert.equal(catalog.length,4);assert.equal(catalog.filter(d=>d.name==='ชื่อเดียวกัน').length,2);
     const dental=staffDentalVisitQuery(['0001'],input.start,input.end,'019');
     const first=db.prepare(sqlite(dental.sql)).get(...dental.params);
-    assert.equal(first.visits,1);assert.equal(first.first_visit,'2026-01-01');assert.equal(first.service_departments,'ทันตกรรม');
+    assert.equal(first.visits,1);assert.equal(first.dental_amount,250.5);assert.equal(first.first_visit,'2026-01-01');assert.equal(first.service_departments,'ทันตกรรม');
     const home=staffDentalVisitQuery(['0001'],input.start,input.end,'001');
     assert.equal(db.prepare(sqlite(home.sql)).get(...home.params).first_visit,'2026-11-18');
-    db.exec("INSERT INTO vn_stat VALUES ('missing-ovst','0001','2026-06-01'); INSERT INTO opitemrece VALUES ('missing-ovst','d');");
+    assert.equal(db.prepare(sqlite(home.sql)).get(...home.params).dental_amount,189.5);
+    db.exec("INSERT INTO vn_stat VALUES ('missing-ovst','0001','2026-06-01'); INSERT INTO opitemrece VALUES ('missing-ovst','d',0);");
     const all=staffDentalVisitQuery(['0001'],input.start,input.end);
     assert.equal(db.prepare(sqlite(all.sql)).get(...all.params).visits,3); // No inner join loss for all departments.
     assert.equal(db.prepare(sqlite(dental.sql)).get(...dental.params).visits,1);
@@ -137,12 +138,13 @@ test("department catalogue uses all kskdepartment codes and visit filter follows
 
 test("position totals combine staff regardless of legacy department and preserve checkmarks", () => {
   const rows=resolveStaffPatients([member(1,"ก"),member(2,"ข"),member(3,"ค",{department:"แผนก ข"})],[{staff_id:1,hn:"0001"},{staff_id:2,hn:"0002"}]);
-  Object.assign(rows[0],{status:"done",visits:2,firstVisit:"2026-01-01",lastVisit:"2026-11-18"});
+  Object.assign(rows[0],{status:"done",visits:2,dentalAmount:440,firstVisit:"2026-01-01",lastVisit:"2026-11-18"});
   const groups=summarizeStaffDental(rows);
   assert.equal(groups.length,1);
   assert.equal(groups[0].staff,3);
   for(const g of groups) assert.equal(g.staff,g.done+g.notDone+g.unresolved);
   assert.equal(groups.reduce((n,g)=>n+g.visits,0),2);
+  assert.equal(groups.reduce((n,g)=>n+g.dentalAmount,0),440);
   const exported=staffDentalExport({...input,rows,groups,updatedAt:"now"});
   assert.equal(exported.unfinished.length,1); assert.equal(exported.unresolved.length,1); assert.equal(exported.all.length,3);
   assert.equal(exported.unfinished[0].จำนวน_visit,0); assert.equal(exported.unresolved[0].จำนวน_visit,null);
@@ -150,6 +152,10 @@ test("position totals combine staff regardless of legacy department and preserve
   assert.deepEqual([exported.unfinished[0].ทำแล้ว,exported.unfinished[0].ยังไม่ทำ],["","✓"]);
   assert.deepEqual([exported.unresolved[0].ทำแล้ว,exported.unresolved[0].ยังไม่ทำ],["",""]);
   assert.equal(exported.all[0].HN,"0001");
+  assert.equal(exported.all[0].ค่าบริการทันตกรรม_บาท,440);
+  assert.equal(exported.unfinished[0].ค่าบริการทันตกรรม_บาท,0);
+  assert.equal(exported.unresolved[0].ค่าบริการทันตกรรม_บาท,null);
+  assert.equal(exported.groups[0].ค่าบริการทันตกรรม_บาท,440);
   assert.equal(exported.all[0].วันที่เริ่ม,input.start);
   assert.ok(exported.all.every(r=>!Object.hasOwn(r,'แผนก')));
   assert.ok(exported.groups.every(r=>!Object.hasOwn(r,'แผนก')));
@@ -165,4 +171,10 @@ test("report page and API require dental permission, including custom feature gr
     assert.equal(canAccessPath("USER",path,["DENTAL"]),true);
     assert.equal(canAccessPath("ADMIN",path,[]),false);
   }
+});
+
+test("current period uses Bangkok date and updates across midnight and year rollover", () => {
+  assert.deepEqual(staffDentalCurrentPeriod(new Date("2026-12-31T16:59:59Z")), {start:"2026-01-01",end:"2026-12-31"});
+  assert.deepEqual(staffDentalCurrentPeriod(new Date("2026-12-31T17:00:00Z")), {start:"2027-01-01",end:"2027-01-01"});
+  assert.deepEqual(staffDentalCurrentPeriod(new Date("2027-02-28T17:00:00Z")), {start:"2027-01-01",end:"2027-03-01"});
 });

@@ -24,12 +24,12 @@ export function getStaffDentalReport(input: StaffDentalFilters): Promise<StaffDe
     const hns = rows.flatMap(r => r.matchedHn ? [r.matchedHn] : []);
     if (hns.length) {
       const visits = staffDentalVisitQuery(hns, input.start, input.end,input.departmentCode);
-      const [counts] = await db.query<(RowDataPacket & { hn: string; visits: number; first_visit: Date | string; last_visit: Date | string; service_departments:string | null })[]>({ sql: visits.sql, timeout: 60000 }, visits.params);
+      const [counts] = await db.query<(RowDataPacket & { hn: string; visits: number; dental_amount: number | string; first_visit: Date | string; last_visit: Date | string; service_departments:string | null })[]>({ sql: visits.sql, timeout: 60000 }, visits.params);
       const byHn = new Map(counts.map(r => [String(r.hn), r]));
       const date = (d: Date | string) => typeof d === "string" ? d.slice(0,10) : `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
       for (const row of rows) {
         const count = row.matchedHn ? byHn.get(row.matchedHn) : undefined;
-        if (count) { row.visits = Number(count.visits); row.status = row.visits > 0 ? "done" : "not_done"; row.firstVisit = date(count.first_visit); row.lastVisit = date(count.last_visit); row.serviceDepartments=count.service_departments || "ไม่ระบุแผนกรับบริการ"; }
+        if (count) { row.visits = Number(count.visits); row.dentalAmount = Math.round(Number(count.dental_amount) * 100) / 100; row.status = row.visits > 0 ? "done" : "not_done"; row.firstVisit = date(count.first_visit); row.lastVisit = date(count.last_visit); row.serviceDepartments=count.service_departments || "ไม่ระบุแผนกรับบริการ"; }
       }
     }
     // CID is used only for matching on the server; never include it in the report response.
