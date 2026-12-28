@@ -6,12 +6,18 @@ export const STAFF_DENTAL_STATUS: Record<StaffDentalStatus, string> = {
   done: "รับบริการแล้ว", not_done: "ยังไม่พบ visit ในช่วงที่เลือก", not_found: "ไม่พบชื่อ/รหัสในทะเบียนผู้ป่วย",
   ambiguous: "พบหลาย HN ต้องยืนยันตัวบุคคล", duplicate_patient: "CID/HN ซ้ำหลายรายชื่อ",
 };
-export type StaffDentalRow = StaffMember & { name: string; matchedHn: string | null; status: StaffDentalStatus; visits: number | null; firstVisit: string | null; lastVisit: string | null; serviceDepartments?: string | null };
-export type StaffDentalSummary = { group: string; unit: string; staffDepartment: string; staff: number; done: number; notDone: number; unresolved: number; visits: number };
+export type StaffDentalRow = StaffMember & { name: string; matchedHn: string | null; status: StaffDentalStatus; visits: number | null; dentalAmount: number | null; firstVisit: string | null; lastVisit: string | null; serviceDepartments?: string | null };
+export type StaffDentalSummary = { group: string; unit: string; staffDepartment: string; staff: number; done: number; notDone: number; unresolved: number; visits: number; dentalAmount: number };
 export type StaffDentalReport = { start: string; end: string; rows: StaffDentalRow[]; groups: StaffDentalSummary[]; updatedAt: string; departmentCode?: string; departmentName?: string };
 export type StaffDentalDepartment = { code: string; name: string };
 export const STAFF_DENTAL_DEPARTMENTS_SQL = `SELECT depcode AS code, department AS name FROM kskdepartment
   WHERE NULLIF(TRIM(depcode), '') IS NOT NULL ORDER BY department, depcode`;
+/** Calendar dates follow the hospital timezone, including UTC/year boundaries. */
+export function staffDentalCurrentPeriod(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+  const value = (type: string) => parts.find(p => p.type === type)!.value;
+  return { start: `${value("year")}-01-01`, end: `${value("year")}-${value("month")}-${value("day")}` };
+}
 export type StaffDentalFilters = { start: string; end: string; departmentCode?: string };
 export const cleanText = (v: unknown): string => String(v ?? "").replace(/\s+/gu, " ").trim();
 export const nameKey = (v: unknown): string => String(v ?? "").replace(/\s+/gu, "").normalize("NFC");
@@ -63,7 +69,10 @@ export function matchStaffPatients(staff: StaffMember[], patients: StaffPatientC
 export function staffDentalVisitQuery(hns: string[], start: string, end: string, departmentCode = "") {
   if (!hns.length) throw Error("ต้องมี HN ก่อนดึง visit");
   return { sql: `SELECT v.hn, COUNT(DISTINCT v.vn) AS visits, MIN(v.vstdate) AS first_visit, MAX(v.vstdate) AS last_visit,
-      GROUP_CONCAT(DISTINCT k.department) AS service_departments
+      GROUP_CONCAT(DISTINCT k.department) AS service_departments,
+      SUM(COALESCE((SELECT SUM(COALESCE(ch.sum_price, 0)) FROM opitemrece ch
+        WHERE ch.vn = v.vn AND EXISTS (SELECT 1 FROM doctor dental_doctor
+          WHERE dental_doctor.code = ch.doctor AND dental_doctor.position_id IN ('2','6'))), 0)) AS dental_amount
     FROM vn_stat v
     LEFT JOIN ovst ov ON ov.vn = v.vn
     LEFT JOIN kskdepartment k ON k.depcode = ov.cur_dep
@@ -87,7 +96,7 @@ export function resolveStaffPatients(staff: StaffMember[], matches: { staff_id: 
   for (const { hns } of single) if (hns.length === 1) uses.set(hns[0], (uses.get(hns[0]) ?? 0) + 1);
   return single.map(({ s, hns }): StaffDentalRow => {
     const status: StaffDentalStatus = s.cid && (cidUses.get(s.cid) ?? 0)>1 ? "duplicate_patient" : !hns.length ? "not_found" : hns.length > 1 ? "ambiguous" : (uses.get(hns[0]) ?? 0) > 1 ? "duplicate_patient" : "not_done";
-    return { ...s, name: `${s.prefix}${s.first} ${s.last}`, matchedHn: status === "not_done" ? hns[0] : null, status, visits: status === "not_done" ? 0 : null, firstVisit: null, lastVisit: null };
+    return { ...s, name: `${s.prefix}${s.first} ${s.last}`, matchedHn: status === "not_done" ? hns[0] : null, status, visits: status === "not_done" ? 0 : null, dentalAmount: status === "not_done" ? 0 : null, firstVisit: null, lastVisit: null };
   });
 }
 export function summarizeStaffDental(rows: StaffDentalRow[]): StaffDentalSummary[] {
@@ -95,18 +104,18 @@ export function summarizeStaffDental(rows: StaffDentalRow[]): StaffDentalSummary
   for (const row of rows) {
     const unit=row.unit || "ไม่ระบุหน่วยงาน", staffDepartment=row.staffDepartment || "ไม่ระบุกลุ่มงาน";
     const key = JSON.stringify([staffDepartment,unit,row.group]);
-    const g = groups.get(key) ?? { group: row.group, unit, staffDepartment, staff: 0, done: 0, notDone: 0, unresolved: 0, visits: 0 };
+    const g = groups.get(key) ?? { group: row.group, unit, staffDepartment, staff: 0, done: 0, notDone: 0, unresolved: 0, visits: 0, dentalAmount: 0 };
     g.staff++; if (row.status === "done") g.done++; else if (row.status === "not_done") g.notDone++; else g.unresolved++;
-    g.visits += row.visits ?? 0; groups.set(key, g);
+    g.visits += row.visits ?? 0; g.dentalAmount = Math.round((g.dentalAmount + (row.dentalAmount ?? 0)) * 100) / 100; groups.set(key, g);
   }
   return [...groups.values()].sort((a,b) => b.notDone - a.notDone || a.staffDepartment.localeCompare(b.staffDepartment,"th") || a.unit.localeCompare(b.unit,"th") || a.group.localeCompare(b.group, "th"));
 }
 export function staffDentalExport(report: StaffDentalReport) {
-  const exportRows = (rows: StaffDentalRow[]) => rows.map(r => ({ วันที่เริ่ม: report.start, วันที่สิ้นสุด: report.end, แผนกรับบริการที่เลือก: report.departmentName || "ทุกแผนก", ลำดับ:r.rosterNo ?? r.id, กลุ่มงาน_ฝ่าย:r.staffDepartment || "ไม่ระบุกลุ่มงาน", หน่วยงาน:r.unit || "ไม่ระบุหน่วยงาน", ตำแหน่ง: r.group, ชื่อ_นามสกุล: r.name, HN: r.matchedHn ?? "", ทำแล้ว: r.status === "done" ? "✓" : "", ยังไม่ทำ: r.status === "not_done" ? "✓" : "", จำนวน_visit: r.visits, แผนกที่พบ_visit:r.serviceDepartments ?? "", วันที่ครั้งแรก: r.firstVisit ?? "", วันที่ล่าสุด: r.lastVisit ?? "", สถานะ: STAFF_DENTAL_STATUS[r.status] }));
+  const exportRows = (rows: StaffDentalRow[]) => rows.map(r => ({ วันที่เริ่ม: report.start, วันที่สิ้นสุด: report.end, แผนกรับบริการที่เลือก: report.departmentName || "ทุกแผนก", ลำดับ:r.rosterNo ?? r.id, กลุ่มงาน_ฝ่าย:r.staffDepartment || "ไม่ระบุกลุ่มงาน", หน่วยงาน:r.unit || "ไม่ระบุหน่วยงาน", ตำแหน่ง: r.group, ชื่อ_นามสกุล: r.name, HN: r.matchedHn ?? "", ทำแล้ว: r.status === "done" ? "✓" : "", ยังไม่ทำ: r.status === "not_done" ? "✓" : "", จำนวน_visit: r.visits, ค่าบริการทันตกรรม_บาท: r.dentalAmount, แผนกที่พบ_visit:r.serviceDepartments ?? "", วันที่ครั้งแรก: r.firstVisit ?? "", วันที่ล่าสุด: r.lastVisit ?? "", สถานะ: STAFF_DENTAL_STATUS[r.status] }));
   return {
     unfinished: exportRows(report.rows.filter(r => r.status === "not_done")),
     unresolved: exportRows(report.rows.filter(r => !["done", "not_done"].includes(r.status))),
     all: exportRows(report.rows),
-    groups: report.groups.map(g => ({ กลุ่มงาน_ฝ่าย:g.staffDepartment, หน่วยงาน:g.unit, ตำแหน่ง: g.group, บุคลากร_คน: g.staff, รับบริการแล้ว: g.done, ยังไม่พบ_visit: g.notDone, ต้องตรวจสอบ: g.unresolved, visit_รวมที่จับคู่ได้: g.visits })),
+    groups: report.groups.map(g => ({ กลุ่มงาน_ฝ่าย:g.staffDepartment, หน่วยงาน:g.unit, ตำแหน่ง: g.group, บุคลากร_คน: g.staff, รับบริการแล้ว: g.done, ยังไม่พบ_visit: g.notDone, ต้องตรวจสอบ: g.unresolved, visit_รวมที่จับคู่ได้: g.visits, ค่าบริการทันตกรรม_บาท: g.dentalAmount })),
   };
 }
