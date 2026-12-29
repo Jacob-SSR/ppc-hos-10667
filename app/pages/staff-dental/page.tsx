@@ -142,6 +142,11 @@ export default function StaffDentalPage() {
       <p className="text-xs text-gray-500">ข้อมูล ณ {new Date(result.updatedAt).toLocaleString("th-TH", { timeZone: "Asia/Bangkok" })} · กดตรวจสอบเพื่อดึงข้อมูลล่าสุด</p>
       <p className="text-sm font-medium">แผนกรับบริการของผลรายงาน: {result.departmentName || "ทุกแผนก"}</p>
       <p className="text-xs text-gray-500">เมื่อเลือกแผนก เครื่องหมายและจำนวน visit อ้างอิงเฉพาะแผนกนั้นในช่วงวันที่ที่เลือก รายชื่อหลักเป็นบุคลากรในทะเบียน HR; กลุ่มงานและหน่วยงานคือสังกัดของบุคลากร</p>
+      <div className="rounded-xl border border-green-200 bg-green-50 p-5" aria-label="รวมเงินทั้งหมด">
+        <p className="text-sm font-medium text-green-900">รวมเงินทั้งหมด (บาท)</p>
+        <output className="mt-2 block text-3xl font-bold tabular-nums text-green-900">{money(Math.round(result.rows.reduce((sum,r)=>sum+(r.dentalAmount ?? 0),0)*100)/100)}</output>
+        <p className="mt-2 text-xs text-green-800">รวมบุคลากรทั้งหมด ตามวันที่และแผนกรับบริการของผลรายงาน</p>
+      </div>
       {dirty && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">เปลี่ยนวันที่หรือแผนกแล้ว กรุณากดตรวจสอบอีกครั้ง ผลด้านล่างยังเป็นเงื่อนไขเดิม</p>}
       <div className="flex flex-wrap gap-3">
         <label className="text-sm">กลุ่มงาน/ฝ่าย<select aria-label="กลุ่มงานบุคลากร" value={staffDepartment} onChange={e=>{setStaffDepartment(e.target.value);setUnit("");}} className={`${button} ml-2 max-w-80 bg-white`}><option value="">ทั้งหมด</option>{staffDepartments.map(d=><option key={d}>{d}</option>)}</select></label>
